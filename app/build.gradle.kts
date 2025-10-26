@@ -53,6 +53,9 @@ dependencies {
 
     // 🚀 OkHttp
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Preferences DataStore
+    implementation("androidx.datastore:datastore-preferences:1.0.0")
+
 
     // 🌀 Swipe
     implementation("me.saket.swipe:swipe:1.1.1")

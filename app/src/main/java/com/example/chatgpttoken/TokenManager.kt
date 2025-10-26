@@ -1,0 +1,31 @@
+package com.example.chatgpttoken
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+// Crear DataStore
+private val Context.dataStore by preferencesDataStore(name = "settings")
+
+class TokenManager(private val context: Context) {
+
+    companion object {
+        val TOKEN_KEY = stringPreferencesKey("openai_token")
+    }
+
+    // Guardar token
+    suspend fun saveToken(token: String) {
+        context.dataStore.edit { prefs ->
+            prefs[TOKEN_KEY] = token
+        }
+    }
+
+    // Obtener token
+    val tokenFlow: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[TOKEN_KEY]
+    }
+}
