@@ -9,4 +9,8 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages ORDER BY id ASC")
     suspend fun getAllMessages(): List<Message>
+
+    // 🗑️ NUEVO: elimina todos los mensajes del historial
+    @Query("DELETE FROM messages")
+    suspend fun clearAllMessages()
 }

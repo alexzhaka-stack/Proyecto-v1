@@ -56,9 +56,26 @@ dependencies {
     // Preferences DataStore
     implementation("androidx.datastore:datastore-preferences:1.0.0")
 
+    //para imagenes
+    implementation("io.coil-kt:coil-compose:2.6.0")
+
+
 
     // 🌀 Swipe
     implementation("me.saket.swipe:swipe:1.1.1")
+
+    //pruebas
+    // Para tests unitarios con coroutines
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+
+// Para instrumented tests (Espresso + JUnit)
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
+
+// Para Room instrumented tests
+    androidTestImplementation("androidx.room:room-testing:2.6.1")
+
+    //fin pruebas
 
     // 🧠 Room
     // Room (Base de datos local)

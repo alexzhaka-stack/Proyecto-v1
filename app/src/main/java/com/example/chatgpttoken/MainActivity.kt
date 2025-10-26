@@ -11,16 +11,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.Room
+import coil.compose.AsyncImage
 import com.example.chatgpttoken.ui.theme.ChatGptTokenTheme
 import kotlinx.coroutines.*
 import okhttp3.*
@@ -31,9 +36,8 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.*
 
-class MainActivity : ComponentActivity() {
 
-    private var contador = 1
+class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +57,6 @@ class MainActivity : ComponentActivity() {
                 val token by tokenManager.tokenFlow.collectAsState(initial = null)
                 var tempToken by remember { mutableStateOf("") }
 
-                // Si aún no hay token, pedirlo al usuario
                 if (token.isNullOrBlank()) {
                     Scaffold(
                         modifier = Modifier
@@ -87,9 +90,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else {
-                    // ✅ Si el token ya existe, mostrar el chat normalmente
                     var userInput by remember { mutableStateOf("") }
                     var mensajes by remember { mutableStateOf(listOf<Message>()) }
+                    var selectedModel by remember { mutableStateOf("gpt-4o-mini") }
 
                     LaunchedEffect(Unit) {
                         mensajes = withContext(Dispatchers.IO) { dao.getAllMessages() }
@@ -119,26 +122,29 @@ class MainActivity : ComponentActivity() {
                                             )
 
                                             mensajes = mensajes + userMessage
+                                            CoroutineScope(Dispatchers.IO).launch { dao.insertMessage(userMessage) }
 
-                                            CoroutineScope(Dispatchers.IO).launch {
-                                                dao.insertMessage(userMessage)
-                                            }
-
-                                            llamarOpenAI(input, token!!) { resultado ->
-                                                val botMessage = Message(
-                                                    text = resultado,
-                                                    sender = "bot"
-                                                )
-
-                                                mensajes = mensajes + botMessage
-
-                                                CoroutineScope(Dispatchers.IO).launch {
-                                                    dao.insertMessage(botMessage)
+                                            if (selectedModel == "gpt-image-1") {
+                                                generarImagen(input, token!!) { url ->
+                                                    val botMessage = Message(
+                                                        text = url,
+                                                        sender = "bot"
+                                                    )
+                                                    mensajes = mensajes + botMessage
+                                                    CoroutineScope(Dispatchers.IO).launch { dao.insertMessage(botMessage) }
+                                                }
+                                            } else {
+                                                llamarOpenAI(mensajes, token!!, selectedModel) { resultado ->
+                                                    val botMessage = Message(
+                                                        text = resultado,
+                                                        sender = "bot"
+                                                    )
+                                                    mensajes = mensajes + botMessage
+                                                    CoroutineScope(Dispatchers.IO).launch { dao.insertMessage(botMessage) }
                                                 }
                                             }
                                         }
                                     }
-
                                 )
                             }
                         }
@@ -147,7 +153,13 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier
                                 .padding(innerPadding)
                                 .fillMaxSize(),
-                            mensajes = mensajes
+                            mensajes = mensajes,
+                            onDeleteAll = {
+                                CoroutineScope(Dispatchers.IO).launch { dao.clearAllMessages() }
+                                mensajes = emptyList()
+                            },
+                            selectedModel = selectedModel,
+                            onModelChange = { selectedModel = it }
                         )
                     }
                 }
@@ -155,20 +167,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun llamarOpenAI(mensaje: String, token: String, onResult: (String) -> Unit) {
+    private fun llamarOpenAI(mensajes: List<Message>, token: String, modelo: String, onResult: (String) -> Unit) {
         val client = OkHttpClient()
         val mediaType = "application/json".toMediaType()
 
-        val safeMessage = mensaje
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\n", "\\n")
+        val mensajesJson = mensajes.joinToString(",") { msg ->
+            val role = if (msg.sender == "user") "user" else "assistant"
+            val safeText = msg.text
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+            """{"role":"$role","content":"$safeText"}"""
+        }
 
         val json = """
-            {
-              "model": "gpt-4o-mini",
-              "messages": [{"role": "user", "content": "$safeMessage"}]
-            }
+        {"model":"$modelo","messages":[$mensajesJson]}
         """.trimIndent()
 
         val request = Request.Builder()
@@ -205,25 +218,64 @@ class MainActivity : ComponentActivity() {
             }
         })
     }
+
+    private fun generarImagen(prompt: String, token: String, onResult: (String) -> Unit) {
+        val client = OkHttpClient()
+        val json = """
+            {
+                "model": "gpt-image-1",
+                "prompt": "$prompt",
+                "size": "auto"
+
+            }
+        """.trimIndent()
+
+        val request = Request.Builder()
+            .url("https://api.openai.com/v1/images/generations")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(json.toRequestBody("application/json".toMediaType()))
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                onResult("❌ Error: ${e.message}")
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val raw = it.body?.string().orEmpty()
+                    try {
+                        val jsonObject = JSONObject(raw)
+                        val imageUrl = jsonObject
+                            .getJSONArray("data")
+                            .getJSONObject(0)
+                            .getString("url")
+                        onResult(imageUrl)
+                    } catch (e: Exception) {
+                        onResult("❌ Error procesando imagen: ${e.message}\nRespuesta: $raw")
+                    }
+                }
+            }
+        })
+    }
 }
 
-
-
-
-
-
-
+// ----------- UI COMPOSABLES -----------
 
 @Composable
-fun ChatScreen(modifier: Modifier = Modifier, mensajes: List<Message>) {
+fun ChatScreen(
+    modifier: Modifier = Modifier,
+    mensajes: List<Message>,
+    onDeleteAll: () -> Unit,
+    selectedModel: String,
+    onModelChange: (String) -> Unit
+) {
     val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
     val listState = rememberLazyListState()
 
-    // Auto-scroll al último mensaje
     LaunchedEffect(mensajes.size) {
-        if (mensajes.isNotEmpty()) {
-            listState.animateScrollToItem(mensajes.size - 1)
-        }
+        if (mensajes.isNotEmpty()) listState.animateScrollToItem(mensajes.size - 1)
     }
 
     Column(
@@ -231,35 +283,83 @@ fun ChatScreen(modifier: Modifier = Modifier, mensajes: List<Message>) {
             .background(Color(0xFFECE5DD))
             .fillMaxSize()
     ) {
-        // ✅ Encabezado fijo (nunca desaparece)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(0xFF075E54))
-                .padding(vertical = 14.dp),
-            contentAlignment = Alignment.Center
+                .padding(vertical = 14.dp, horizontal = 8.dp)
         ) {
             Text(
                 text = "Token chat",
                 color = Color.White,
-                fontSize = 20.sp
+                fontSize = 20.sp,
+                modifier = Modifier.align(Alignment.Center)
             )
+            IconButton(
+                onClick = onDeleteAll,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = "Eliminar historial", tint = Color.White)
+            }
         }
 
-        // ✅ Lista de mensajes scrolleable debajo del encabezado
+        // Dropdown para seleccionar modelo
+        ModelDropdown(selectedModel, onModelChange)
+
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            state = listState,
-            reverseLayout = false
+            state = listState
         ) {
             items(mensajes) { msg ->
-                ChatBubble(
-                    texto = msg.text,
-                    hora = sdf.format(Date(msg.timestamp)),
-                    isUser = msg.sender == "user"
+                val hora = sdf.format(Date(msg.timestamp))
+                ChatBubble(msg.text, hora, msg.sender == "user")
+            }
+        }
+    }
+}
+
+@Composable
+fun ModelDropdown(selectedModel: String, onModelChange: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val modelos = listOf("gpt-4o-mini", "gpt-4o", "gpt-image-1")
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(8.dp)
+    ) {
+        OutlinedTextField(
+            value = selectedModel,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Modelo") },
+            trailingIcon = {
+                IconButton(onClick = { expanded = !expanded }) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.rotate(if (expanded) 180f else 0f)
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            modelos.forEach { model ->
+                DropdownMenuItem(
+                    text = { Text(model) },
+                    onClick = {
+                        onModelChange(model)
+                        expanded = false
+                    }
                 )
             }
         }
@@ -273,22 +373,28 @@ fun ChatBubble(texto: String, hora: String, isUser: Boolean) {
     val background = if (isUser) Color(0xFFDCF8C6) else Color.White
     val alignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     val shape = if (isUser)
-        RoundedCornerShape(topStart = 16.dp, topEnd = 0.dp, bottomEnd = 16.dp, bottomStart = 16.dp)
+        RoundedCornerShape(topStart = 16.dp, bottomEnd = 16.dp, bottomStart = 16.dp)
     else
-        RoundedCornerShape(topStart = 0.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 16.dp)
+        RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 16.dp)
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp)
-    ) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
         Column(
-            modifier = Modifier
+            Modifier
                 .align(alignment)
                 .background(background, shape)
                 .padding(10.dp)
         ) {
-            Text(texto, fontSize = 16.sp)
+            if (texto.startsWith("http") && texto.contains("openai")) {
+                AsyncImage(
+                    model = texto,
+                    contentDescription = "Imagen generada",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                )
+            } else {
+                Text(texto, fontSize = 16.sp)
+            }
             Text(
                 text = hora,
                 fontSize = 11.sp,
@@ -300,20 +406,16 @@ fun ChatBubble(texto: String, hora: String, isUser: Boolean) {
     }
 }
 
-
 @Composable
 fun ChatInputBar(userInput: String, onValueChange: (String) -> Unit, onSend: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xFFF0F0F0))
-            .padding(8.dp),
+        Modifier.fillMaxWidth().background(Color(0xFFF0F0F0)).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TextField(
             value = userInput,
             onValueChange = onValueChange,
-            placeholder = { Text("Escribe un mensaje") },
+            placeholder = { Text("Escribe un mensaje o prompt") },
             modifier = Modifier.weight(1f),
             maxLines = 3
         )
