@@ -35,6 +35,10 @@ import org.json.JSONObject
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.*
+import android.util.Base64
+import android.provider.MediaStore
+import android.content.ContentValues
+import androidx.compose.ui.draw.clip
 
 
 class MainActivity : ComponentActivity() {
@@ -124,8 +128,8 @@ class MainActivity : ComponentActivity() {
                                             mensajes = mensajes + userMessage
                                             CoroutineScope(Dispatchers.IO).launch { dao.insertMessage(userMessage) }
 
-                                            if (selectedModel == "gpt-image-1") {
-                                                generarImagen(input, token!!) { url ->
+                                            if (selectedModel == "gpt-image-1" || selectedModel == "gpt-image-1-mini") {
+                                                generarImagen(input, token!!,selectedModel) { url ->
                                                     val botMessage = Message(
                                                         text = url,
                                                         sender = "bot"
@@ -219,46 +223,101 @@ class MainActivity : ComponentActivity() {
         })
     }
 
-    private fun generarImagen(prompt: String, token: String, onResult: (String) -> Unit) {
-        val client = OkHttpClient()
-        val json = """
-            {
-                "model": "gpt-image-1",
-                "prompt": "$prompt",
-                "size": "auto"
 
-            }
-        """.trimIndent()
 
-        val request = Request.Builder()
-            .url("https://api.openai.com/v1/images/generations")
-            .header("Authorization", "Bearer $token")
-            .header("Content-Type", "application/json")
-            .post(json.toRequestBody("application/json".toMediaType()))
+
+    private fun generarImagen(prompt: String, token: String, modelo: String, onResult: (String) -> Unit) {
+        val client = OkHttpClient.Builder()
+            .connectTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(300, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(300, java.util.concurrent.TimeUnit.SECONDS)
             .build()
 
-        client.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                onResult("❌ Error: ${e.message}")
+        try {
+            // ✅ Construir JSON de forma segura (evita errores 400)
+            val jsonObject = JSONObject().apply {
+                put("model", modelo)
+                put("prompt", prompt)
+                put("size", "1024x1024")
             }
 
-            override fun onResponse(call: Call, response: Response) {
-                response.use {
-                    val raw = it.body?.string().orEmpty()
-                    try {
-                        val jsonObject = JSONObject(raw)
-                        val imageUrl = jsonObject
-                            .getJSONArray("data")
-                            .getJSONObject(0)
-                            .getString("url")
-                        onResult(imageUrl)
-                    } catch (e: Exception) {
-                        onResult("❌ Error procesando imagen: ${e.message}\nRespuesta: $raw")
+            val requestBody = jsonObject.toString().toRequestBody("application/json".toMediaType())
+
+            val request = Request.Builder()
+                .url("https://api.openai.com/v1/images/generations")
+                .header("Authorization", "Bearer $token")
+                .header("Content-Type", "application/json")
+                .post(requestBody)
+                .build()
+
+            client.newCall(request).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    onResult("❌ Error de conexión: ${e.message}")
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use {
+                        val raw = it.body?.string().orEmpty()
+
+                        if (!it.isSuccessful) {
+                            onResult("❌ Error HTTP ${it.code}: $raw")
+                            return
+                        }
+
+                        try {
+                            val jsonObject = JSONObject(raw)
+                            val b64Image = jsonObject
+                                .getJSONArray("data")
+                                .getJSONObject(0)
+                                .getString("b64_json")
+
+                            // 🔹 Decodificar imagen Base64
+                            val imageBytes = android.util.Base64.decode(b64Image, android.util.Base64.DEFAULT)
+
+                            // 🔹 Guardar en galería
+                            val filename = "imagen_${System.currentTimeMillis()}.png"
+                            val values = android.content.ContentValues().apply {
+                                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, filename)
+                                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ChatGptToken")
+                            }
+
+                            val resolver = applicationContext.contentResolver
+                            val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+
+                            if (uri != null) {
+                                resolver.openOutputStream(uri)?.use { outStream ->
+                                    outStream.write(imageBytes)
+                                }
+                                if (uri != null) {
+                                    resolver.openOutputStream(uri)?.use { outStream ->
+                                        outStream.write(imageBytes)
+                                    }
+
+                                    // 🔹 Enviar la URI real de la imagen al chat para mostrarla
+                                    onResult(uri.toString())
+                                } else {
+                                    onResult("❌ No se pudo guardar la imagen en la galería")
+                                }
+
+                            } else {
+                                onResult("❌ No se pudo guardar la imagen en la galería")
+                            }
+
+                        } catch (e: Exception) {
+                            onResult("❌ Error procesando respuesta: ${e.message}\nRespuesta: $raw")
+                        }
                     }
                 }
-            }
-        })
+            })
+        } catch (e: Exception) {
+            onResult("❌ Error construyendo JSON: ${e.message}")
+        }
     }
+
+
+
+
 }
 
 // ----------- UI COMPOSABLES -----------
@@ -324,7 +383,7 @@ fun ChatScreen(
 @Composable
 fun ModelDropdown(selectedModel: String, onModelChange: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val modelos = listOf("gpt-4o-mini", "gpt-4o", "gpt-image-1")
+    val modelos = listOf("gpt-4o-mini", "gpt-4o","gpt-5", "gpt-image-1","gpt-image-1-mini")
 
     Box(
         modifier = Modifier
@@ -384,21 +443,40 @@ fun ChatBubble(texto: String, hora: String, isUser: Boolean) {
                 .background(background, shape)
                 .padding(10.dp)
         ) {
-            if (texto.startsWith("http") && texto.contains("openai")) {
+            if (texto.startsWith("content://") || texto.startsWith("file://")) {
+                // Imagen guardada localmente (galería)
                 AsyncImage(
                     model = texto,
                     contentDescription = "Imagen generada",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp)
+                        .height(250.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            } else if (texto.startsWith("http") && texto.contains("openai")) {
+                // Imagen desde URL (por si en el futuro vuelves a usar URLs directas)
+                AsyncImage(
+                    model = texto,
+                    contentDescription = "Imagen generada",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(250.dp)
+                        .clip(RoundedCornerShape(12.dp))
                 )
             } else {
-                Text(texto, fontSize = 16.sp)
+                // Texto normal
+                Text(
+                    text = texto,
+                    fontSize = 16.sp,
+                    color = Color.Black
+                )
             }
+
+
             Text(
                 text = hora,
                 fontSize = 11.sp,
-                color = Color.Gray,
+                color = Color.Black,
                 textAlign = TextAlign.End,
                 modifier = Modifier.fillMaxWidth()
             )
