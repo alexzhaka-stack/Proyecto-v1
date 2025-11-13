@@ -163,8 +163,14 @@ class MainActivity : ComponentActivity() {
                                 mensajes = emptyList()
                             },
                             selectedModel = selectedModel,
-                            onModelChange = { selectedModel = it }
+                            onModelChange = { selectedModel = it },
+                            onChangeToken = {
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    tokenManager.clearToken()
+                                }
+                            }
                         )
+
                     }
                 }
             }
@@ -185,7 +191,8 @@ fun ChatScreen(
     mensajes: List<Message>,
     onDeleteAll: () -> Unit,
     selectedModel: String,
-    onModelChange: (String) -> Unit
+    onModelChange: (String) -> Unit,
+    onChangeToken: () -> Unit
 ) {
     val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
     val listState = rememberLazyListState()
@@ -205,12 +212,27 @@ fun ChatScreen(
                 .background(Color(0xFF075E54))
                 .padding(vertical = 14.dp, horizontal = 8.dp)
         ) {
+            // Botón nuevo (lado izquierdo)
+            IconButton(
+                onClick = onChangeToken,
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown, // puedes cambiar el icono si quieres
+                    contentDescription = "Cambiar token",
+                    tint = Color.White
+                )
+            }
+
+            // Título centrado
             Text(
                 text = "Token chat",
                 color = Color.White,
                 fontSize = 20.sp,
                 modifier = Modifier.align(Alignment.Center)
             )
+
+            // Botón eliminar (derecha)
             IconButton(
                 onClick = onDeleteAll,
                 modifier = Modifier.align(Alignment.CenterEnd)
@@ -218,6 +240,7 @@ fun ChatScreen(
                 Icon(Icons.Default.Delete, contentDescription = "Eliminar historial", tint = Color.White)
             }
         }
+
 
         // Dropdown para seleccionar modelo
         ModelDropdown(selectedModel, onModelChange)

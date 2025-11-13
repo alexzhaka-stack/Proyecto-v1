@@ -16,6 +16,13 @@ class TokenManager(private val context: Context) {
     companion object {
         val TOKEN_KEY = stringPreferencesKey("openai_token")
     }
+    // Borrar token
+    suspend fun clearToken() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(TOKEN_KEY)
+        }
+    }
+
 
     // Guardar token
     suspend fun saveToken(token: String) {
