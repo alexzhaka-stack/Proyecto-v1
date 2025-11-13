@@ -55,10 +55,14 @@ class MainActivity : ComponentActivity() {
         val dao = db.messageDao()
 
         val tokenManager = TokenManager(applicationContext)
+        val tokenInicial = kotlinx.coroutines.runBlocking {
+            tokenManager.getToken()
+        }
 
         setContent {
             ChatGptTokenTheme {
-                val token by tokenManager.tokenFlow.collectAsState(initial = null)
+                var token by remember { mutableStateOf(tokenInicial) }
+
                 var tempToken by remember { mutableStateOf("") }
 
                 if (token.isNullOrBlank()) {
@@ -87,6 +91,9 @@ class MainActivity : ComponentActivity() {
                             Button(onClick = {
                                 CoroutineScope(Dispatchers.IO).launch {
                                     tokenManager.saveToken(tempToken.trim())
+                                    withContext(Dispatchers.Main) {
+                                        token = tempToken.trim() // 👈 actualiza el estado y cambia a la pantalla del chat
+                                    }
                                 }
                             }) {
                                 Text("Guardar token")
@@ -167,8 +174,12 @@ class MainActivity : ComponentActivity() {
                             onChangeToken = {
                                 CoroutineScope(Dispatchers.IO).launch {
                                     tokenManager.clearToken()
+                                    withContext(Dispatchers.Main) {
+                                        token = null // 👈 vuelve a la pantalla de ingresar token
+                                    }
                                 }
                             }
+
                         )
 
                     }
