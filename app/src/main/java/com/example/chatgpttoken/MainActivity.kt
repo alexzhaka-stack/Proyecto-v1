@@ -104,6 +104,8 @@ class MainActivity : ComponentActivity() {
                     var userInput by remember { mutableStateOf("") }
                     var mensajes by remember { mutableStateOf(listOf<Message>()) }
                     var selectedModel by remember { mutableStateOf("gpt-4o-mini") }
+                    var isGeneratingImage by remember { mutableStateOf(false) }
+
 
                     LaunchedEffect(Unit) {
                         mensajes = withContext(Dispatchers.IO) { dao.getAllMessages() }
@@ -136,15 +138,32 @@ class MainActivity : ComponentActivity() {
                                             CoroutineScope(Dispatchers.IO).launch { dao.insertMessage(userMessage) }
 
                                             if (selectedModel == "gpt-image-1" || selectedModel == "gpt-image-1-mini") {
-                                                generarImagen(applicationContext,input, token!!,selectedModel) { url ->
-                                                    val botMessage = Message(
-                                                        text = url,
-                                                        sender = "bot"
-                                                    )
+
+                                                isGeneratingImage = true
+
+                                                // Burbuja falsa con loading
+                                                val loadingMsg = Message(
+                                                    text = "loading_image",
+                                                    sender = "bot"
+                                                )
+
+                                                mensajes = mensajes + loadingMsg
+
+                                                generarImagen(applicationContext, input, token!!, selectedModel) { url ->
+
+                                                    // Quitar la burbuja de loading
+                                                    mensajes = mensajes.filter { it.text != "loading_image" }
+
+                                                    // Agregar la imagen real
+                                                    val botMessage = Message(text = url, sender = "bot")
                                                     mensajes = mensajes + botMessage
                                                     CoroutineScope(Dispatchers.IO).launch { dao.insertMessage(botMessage) }
+
+                                                    isGeneratingImage = false
                                                 }
+
                                             } else {
+
                                                 llamarOpenAI(mensajes, token!!, selectedModel) { resultado ->
                                                     val botMessage = Message(
                                                         text = resultado,
@@ -154,6 +173,7 @@ class MainActivity : ComponentActivity() {
                                                     CoroutineScope(Dispatchers.IO).launch { dao.insertMessage(botMessage) }
                                                 }
                                             }
+
                                         }
                                     }
                                 )
@@ -327,15 +347,47 @@ fun ChatBubble(texto: String, hora: String, isUser: Boolean) {
     else
         RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 16.dp)
 
-    Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+    ) {
         Column(
             Modifier
                 .align(alignment)
                 .background(background, shape)
                 .padding(10.dp)
         ) {
+
+            // 🔥 ESTA ES LA PARTE DEL LOADING — correcta
+            if (texto == "loading_image") {
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(250.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFE0E0E0)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+
+                Text(
+                    text = hora,
+                    fontSize = 11.sp,
+                    color = Color.Black,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // 👇 ESTA ES LA ÚNICA COSA QUE CAMBIÉ
+                return@Column
+            }
+
+            // 🔥 EXACTAMENTE como estaba antes
             if (texto.startsWith("content://") || texto.startsWith("file://")) {
-                // Imagen guardada localmente (galería)
+
                 AsyncImage(
                     model = texto,
                     contentDescription = "Imagen generada",
@@ -344,8 +396,9 @@ fun ChatBubble(texto: String, hora: String, isUser: Boolean) {
                         .height(250.dp)
                         .clip(RoundedCornerShape(12.dp))
                 )
+
             } else if (texto.startsWith("http") && texto.contains("openai")) {
-                // Imagen desde URL (por si en el futuro vuelves a usar URLs directas)
+
                 AsyncImage(
                     model = texto,
                     contentDescription = "Imagen generada",
@@ -354,15 +407,15 @@ fun ChatBubble(texto: String, hora: String, isUser: Boolean) {
                         .height(250.dp)
                         .clip(RoundedCornerShape(12.dp))
                 )
+
             } else {
-                // Texto normal
+
                 Text(
                     text = texto,
                     fontSize = 16.sp,
                     color = Color.Black
                 )
             }
-
 
             Text(
                 text = hora,
@@ -374,6 +427,7 @@ fun ChatBubble(texto: String, hora: String, isUser: Boolean) {
         }
     }
 }
+
 
 @Composable
 fun ChatInputBar(userInput: String, onValueChange: (String) -> Unit, onSend: () -> Unit) {

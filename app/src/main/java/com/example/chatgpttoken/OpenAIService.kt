@@ -77,7 +77,6 @@ fun generarImagen(context: Context, prompt: String, token: String, modelo: Strin
         val jsonObject = JSONObject().apply {
             put("model", modelo)
             put("prompt", prompt)
-            put("size", "1024x1024")
         }
 
         val requestBody = jsonObject.toString().toRequestBody("application/json".toMediaType())
